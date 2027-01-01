@@ -1,8 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"io"
 	"log"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -29,7 +33,7 @@ func connectMongo() {
 		dbName = "blue_lost_and_found"
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 	defer cancel()
 
 	client, err := mongo.Connect(ctx, options.Client().ApplyURI(uri))
@@ -283,7 +287,7 @@ func main() {
 	})
 
 	app.Post("/api/seed", func(c *fiber.Ctx) error {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
 		defer cancel()
 		_, _ = reportsCol.DeleteMany(ctx, bson.M{})
 		docs := generateSeedReports()
@@ -291,6 +295,64 @@ func main() {
 			return c.Status(500).JSON(fiber.Map{"error": err.Error()})
 		}
 		return c.JSON(fiber.Map{"seeded": len(docs)})
+	})
+
+	app.Post("/api/chat", func(c *fiber.Ctx) error {
+		var body struct {
+			Message string `json:"message"`
+		}
+		if err := c.BodyParser(&body); err != nil || strings.TrimSpace(body.Message) == "" {
+			return c.Status(400).JSON(fiber.Map{"error": "message is required"})
+		}
+		apiKey := os.Getenv("GEMINI_API_KEY")
+		if apiKey == "" {
+			return c.Status(500).JSON(fiber.Map{"error": "GEMINI_API_KEY is not configured"})
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		all, _ := fetchAllReports(ctx)
+		countBytes, _ := json.Marshal(len(all))
+		systemPrompt := "You are the BLUE Lost & Found AI Assistant. Help students report lost/found items, understand match scores, and check campus hotspots. Current total reports in MongoDB: " + string(countBytes) + "."
+
+		payload := map[string]interface{}{
+			"system_instruction": map[string]interface{}{
+				"parts": []map[string]string{{"text": systemPrompt}},
+			},
+			"contents": []map[string]interface{}{
+				{"role": "user", "parts": []map[string]string{{"text": body.Message}}},
+			},
+		}
+		raw, _ := json.Marshal(payload)
+		url := "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey
+		resp, err := http.Post(url, "application/json", bytes.NewReader(raw))
+		if err != nil {
+			return c.Status(502).JSON(fiber.Map{"error": err.Error()})
+		}
+		defer resp.Body.Close()
+		respBytes, _ := io.ReadAll(resp.Body)
+
+		var parsed struct {
+			Candidates []struct {
+				Content struct {
+					Parts []struct {
+						Text string `json:"text"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+			Error *struct {
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(respBytes, &parsed)
+		if parsed.Error != nil {
+			return c.Status(502).JSON(fiber.Map{"error": parsed.Error.Message})
+		}
+		reply := "Sorry, I could not generate a response."
+		if len(parsed.Candidates) > 0 && len(parsed.Candidates[0].Content.Parts) > 0 {
+			reply = parsed.Candidates[0].Content.Parts[0].Text
+		}
+		return c.JSON(fiber.Map{"reply": reply})
 	})
 
 	port := os.Getenv("PORT")

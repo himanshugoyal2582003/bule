@@ -204,6 +204,30 @@
         </div>
       </section>
     </div>
+
+    <!-- Gemini AI Chat Widget -->
+    <button class="chat-fab" @click="chatOpen = !chatOpen" type="button">
+      {{ chatOpen ? '✕ Close' : '✨ Ask Gemini' }}
+    </button>
+    <div v-if="chatOpen" class="chat-drawer card">
+      <div class="chat-head">
+        <strong>✨ Gemini Lost & Found Assistant</strong>
+      </div>
+      <div class="chat-msgs">
+        <div v-for="(m, idx) in chatMessages" :key="idx" :class="['chat-msg', m.role]">
+          {{ m.text }}
+        </div>
+        <div v-if="chatLoading" class="chat-msg ai">Thinking...</div>
+      </div>
+      <div class="chips" style="margin-bottom: 8px">
+        <button type="button" class="chip" @click="sendChat('Where are most water bottles lost?')">Top hotspot?</button>
+        <button type="button" class="chip" @click="sendChat('How does navy match blue?')">How matching works?</button>
+      </div>
+      <form @submit.prevent="sendChat()" class="chat-form">
+        <input v-model="chatInput" placeholder="Ask Gemini..." />
+        <button class="btn btn-primary" type="submit" :disabled="chatLoading">Send</button>
+      </form>
+    </div>
   </div>
 </template>
 
@@ -234,6 +258,31 @@ const insights = ref(null)
 const filterType = ref('')
 const searchQuery = ref('')
 const selectedPlace = ref('')
+const chatOpen = ref(false)
+const chatInput = ref('')
+const chatLoading = ref(false)
+const chatMessages = ref([{ role: 'ai', text: 'Hi! Ask me about campus hotspots, lost items, or matching.' }])
+
+async function sendChat(preset) {
+  const msg = (preset || chatInput.value).trim()
+  if (!msg) return
+  chatInput.value = ''
+  chatMessages.value.push({ role: 'user', text: msg })
+  chatLoading.value = true
+  try {
+    const res = await fetch(`${API}/api/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: msg })
+    })
+    const data = await res.json()
+    chatMessages.value.push({ role: 'ai', text: data.reply || data.error || 'No response.' })
+  } catch {
+    chatMessages.value.push({ role: 'ai', text: 'Backend unreachable. Connect your Render API URL.' })
+  } finally {
+    chatLoading.value = false
+  }
+}
 
 async function loadInsights() {
   const res = await fetch(`${API}/api/insights`)
@@ -424,4 +473,13 @@ h1 { margin: 4px 0; font-size: 28px; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .empty-note { color: var(--muted); font-size: 13px; padding: 8px 0; }
+.chat-fab { position: fixed; right: 22px; bottom: 22px; z-index: 50; border: none; border-radius: 999px; padding: 12px 18px; background: var(--blue); color: #fff; font-weight: 700; cursor: pointer; box-shadow: 0 8px 24px rgba(37,99,235,0.35); }
+.chat-drawer { position: fixed; right: 22px; bottom: 76px; width: 340px; max-width: calc(100vw - 44px); z-index: 50; display: flex; flex-direction: column; gap: 10px; }
+.chat-head { font-size: 14px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.chat-msgs { max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.chat-msg { padding: 8px 11px; border-radius: 10px; font-size: 13px; white-space: pre-wrap; }
+.chat-msg.user { background: var(--blue); color: #fff; align-self: flex-end; }
+.chat-msg.ai { background: #f1f5f9; color: var(--ink); align-self: flex-start; }
+.chat-form { display: flex; gap: 6px; }
+.chat-form input { flex: 1; padding: 8px 10px; border: 1px solid var(--border); border-radius: 9px; font-size: 13px; }
 </style>
