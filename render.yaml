@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: blue-lost-and-found-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: 3001
+      - key: MONGODB_DB
+        value: blue_lost_and_found
+      - key: MONGODB_URI
+        sync: false
+      - key: FRONTEND_URL
+        sync: false
